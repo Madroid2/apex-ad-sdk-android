@@ -66,6 +66,16 @@ certified OM measurement until the steps in `docs/OMID_CERTIFICATION.md` are com
 
 ## Local publication check
 
+Run `./gradlew verifySdkDependencyBoundary` with Python 3.10 or later to check the
+release POMs, Gradle module metadata, resolved runtime graphs, and AAR contents.
+The gate runs in Android CI and before publishing to GitHub Packages or Maven
+Central. It requires no signing or publishing credentials. The approved dependencies are in
+`scripts/verify_sdk_dependencies.py` and the resolved external coordinates per
+feature are in `gradle/sdk-runtime-dependencies.json`. Use
+`build/reports/sdk-dependencies/publications.json` to inspect a changed graph.
+Keep new dependencies scoped to their owning feature and review the new graph
+before updating the baseline and regression tests.
+
 Use a snapshot version so signing is not required:
 
 ```bash

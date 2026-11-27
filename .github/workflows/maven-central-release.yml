@@ -22,16 +22,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     environment: maven-central
+    env:
+      APEX_RELEASE_VERSION: ${{ inputs.version }}
 
     steps:
       - name: Validate version
         shell: bash
         run: |
-          if [[ ! "${{ inputs.version }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9]+)*$ ]]; then
+          if [[ ! "$APEX_RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9]+)*$ ]]; then
             echo "Version must be a release number such as 0.1.0 or 0.1.0-rc1."
             exit 1
           fi
-          if [[ "${{ inputs.version }}" == *-SNAPSHOT ]]; then
+          if [[ "$APEX_RELEASE_VERSION" == *-SNAPSHOT ]]; then
             echo "Maven Central releases cannot use a SNAPSHOT version."
             exit 1
           fi
@@ -52,10 +54,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Run release verification
-        run: ./gradlew testDebugUnitTest jacocoDebugUnitTestReport jacocoDebugCoverageVerification :demo-app:assembleDebugAndroidTest --stacktrace
+        run: ./gradlew verifySdkDependencyBoundary testDebugUnitTest jacocoDebugUnitTestReport jacocoDebugCoverageVerification :demo-app:assembleDebugAndroidTest -PAPEX_VERSION="$APEX_RELEASE_VERSION" --stacktrace
 
       - name: Stage signed artifacts in Maven Central
-        run: ./gradlew publishToMavenCentral -PAPEX_VERSION=${{ inputs.version }} --stacktrace
+        run: ./gradlew publishToMavenCentral -PAPEX_VERSION="$APEX_RELEASE_VERSION" --stacktrace
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
