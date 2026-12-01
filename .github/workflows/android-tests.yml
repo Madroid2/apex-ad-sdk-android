@@ -29,6 +29,12 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Test the SDK dependency verifier
+        run: python3 -B -m unittest discover -s scripts -p 'test_sdk_dependencies.py'
+
+      - name: Verify SDK release dependency boundary
+        run: ./gradlew verifySdkDependencyBoundary --stacktrace
+
       - name: Run unit tests and coverage gate
         run: ./gradlew testDebugUnitTest jacocoDebugUnitTestReport jacocoDebugCoverageVerification --stacktrace
 
@@ -60,6 +66,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    env:
+      APEX_SNAPSHOT_VERSION: 0.1.${{ github.run_number }}-SNAPSHOT
 
     steps:
       - name: Checkout
@@ -74,8 +82,11 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Verify versioned SDK release artifacts
+        run: ./gradlew verifySdkDependencyBoundary -PAPEX_VERSION="$APEX_SNAPSHOT_VERSION" --stacktrace
+
       - name: Publish SDK artifacts
-        run: ./gradlew publishAllPublicationsToGitHubPackagesRepository -PAPEX_VERSION=0.1.${{ github.run_number }}-SNAPSHOT --stacktrace
+        run: ./gradlew publishAllPublicationsToGitHubPackagesRepository -PAPEX_VERSION="$APEX_SNAPSHOT_VERSION" --stacktrace
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

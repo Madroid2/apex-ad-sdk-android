@@ -267,7 +267,7 @@ public abstract class AdViewModel {
     }
 
     private boolean shouldIgnoreCallbackLocked(int generation) {
-        return destroyed || generation != loadGeneration;
+        return destroyed || !loadInProgress || generation != loadGeneration;
     }
 
     private void destroyOnBackgroundThread(int generation) {

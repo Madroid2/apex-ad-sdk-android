@@ -81,6 +81,57 @@ public class AdViewModelTest {
     }
 
     @Test
+    public void load_timeoutThenLateSuccess_reportsOnlyFailureAndAllowsRetry() {
+        AdError timeout = new AdError.Network("timeout", null);
+        viewModel.load();
+        AdRepository.OnSuccess lateSuccess = repository.success;
+
+        repository.fail(timeout);
+        lateSuccess.onSuccess(adData("late-after-timeout"));
+
+        assertThat(viewModel.getState()).isEqualTo(AdState.FAILED);
+        assertThat(viewModel.getError()).isSameInstanceAs(timeout);
+        assertThat(viewModel.getAdData()).isNull();
+        assertThat(cache.size()).isEqualTo(0);
+        assertThat(viewModel.onAdLoadedCount).isEqualTo(0);
+        assertThat(listener.loadedCount).isEqualTo(0);
+        assertThat(listener.failedCount).isEqualTo(1);
+
+        viewModel.load();
+        lateSuccess.onSuccess(adData("late-during-retry"));
+        assertThat(viewModel.getState()).isEqualTo(AdState.LOADING);
+        assertThat(cache.size()).isEqualTo(0);
+
+        AdData retried = adData("retried");
+        repository.succeed(retried);
+
+        assertThat(repository.calls).isEqualTo(2);
+        assertThat(viewModel.getState()).isEqualTo(AdState.LOADED);
+        assertThat(viewModel.getAdData()).isSameInstanceAs(retried);
+        assertThat(cache.get(AdFormat.BANNER, "placement")).isSameInstanceAs(retried);
+        assertThat(viewModel.getError()).isNull();
+        assertThat(listener.loadedCount).isEqualTo(1);
+        assertThat(listener.failedCount).isEqualTo(1);
+    }
+
+    @Test
+    public void load_successThenAdditionalResults_keepsFirstAdAndNotifiesOnce() {
+        AdData first = adData("first");
+        viewModel.load();
+        repository.succeed(first);
+        repository.fail(new AdError.Network("late-error", null));
+        repository.succeed(adData("duplicate-success"));
+
+        assertThat(viewModel.getState()).isEqualTo(AdState.LOADED);
+        assertThat(viewModel.getError()).isNull();
+        assertThat(viewModel.getAdData()).isSameInstanceAs(first);
+        assertThat(cache.get(AdFormat.BANNER, "placement")).isSameInstanceAs(first);
+        assertThat(viewModel.onAdLoadedCount).isEqualTo(1);
+        assertThat(listener.loadedCount).isEqualTo(1);
+        assertThat(listener.failedCount).isEqualTo(0);
+    }
+
+    @Test
     public void load_repositoryThrowsSynchronously_transitionsFailed() {
         repository.throwOnLoad = new RuntimeException("boom");
 

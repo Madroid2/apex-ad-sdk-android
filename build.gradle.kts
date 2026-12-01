@@ -1,5 +1,13 @@
 import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
 import com.vanniktech.maven.publish.MavenPublishBaseExtension
+import groovy.json.JsonOutput
+import org.gradle.api.artifacts.FileCollectionDependency
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+import org.gradle.api.publish.maven.tasks.GenerateMavenPom
+import org.gradle.api.publish.tasks.GenerateModuleMetadata
 
 plugins {
     alias(libs.plugins.android.application) apply false
@@ -305,6 +313,80 @@ tasks.register("verifyOmidCertificationReadiness") {
 
         if (failures.isNotEmpty()) {
             throw GradleException("OMID certification is not ready:\n- ${failures.joinToString("\n- ")}")
+        }
+    }
+}
+
+tasks.register<Exec>("verifySdkDependencyBoundary") {
+    group = "verification"
+    description = "Checks the release dependency boundary and contents of every published SDK AAR."
+
+    val pomTask = "generatePomFileForMavenPublication"
+    val metadataTask = "generateMetadataFileForMavenPublication"
+    val inputsFile = layout.buildDirectory.file("reports/sdk-dependencies/publications.json")
+    dependsOn(publishableArtifacts.keys.flatMap { module ->
+        listOf(":$module:bundleReleaseAar", ":$module:$pomTask", ":$module:$metadataTask")
+    })
+    commandLine("python3", "-B", "scripts/verify_sdk_dependencies.py", inputsFile.get().asFile)
+
+    doFirst {
+        val publisherProjects = subprojects.filter {
+            it.extensions.findByType(PublishingExtension::class.java)?.publications?.isNotEmpty() == true
+        }.map { it.name }.toSet()
+        check(publisherProjects == publishableArtifacts.keys) {
+            "SDK publication inventory mismatch: expected ${publishableArtifacts.keys}, found $publisherProjects"
+        }
+        val publications = publishableArtifacts.map { (module, artifact) ->
+            val sdkProject = project(":$module")
+            val modulePublications = sdkProject.extensions.getByType<PublishingExtension>().publications
+            check(modulePublications.names == setOf("maven")) {
+                "Expected exactly one maven publication for $module, found ${modulePublications.names}"
+            }
+            val publication = modulePublications.getByName("maven") as MavenPublication
+            val aar = publication.artifacts.single { it.extension == "aar" && it.classifier == null }
+            val runtime = sdkProject.configurations.getByName("releaseRuntimeClasspath")
+            val resolution = runtime.incoming.resolutionResult
+            val unresolved = resolution.allDependencies.filterIsInstance<UnresolvedDependencyResult>()
+            if (unresolved.isNotEmpty()) {
+                throw GradleException("Cannot verify $module release dependencies: " +
+                    unresolved.joinToString { it.attempted.displayName })
+            }
+
+            val runtimeProjects = resolution.allComponents.mapNotNull {
+                val id = it.id as? ProjectComponentIdentifier ?: return@mapNotNull null
+                id.projectPath.takeUnless { path -> path == sdkProject.path }
+            }
+            val runtimeExternal = resolution.allComponents.mapNotNull {
+                val id = it.id as? ModuleComponentIdentifier ?: return@mapNotNull null
+                "${id.group}:${id.module}"
+            }
+            val directExternal = resolution.root.dependencies.filterIsInstance<ResolvedDependencyResult>()
+                .filterNot { it.isConstraint }
+                .mapNotNull {
+                    val id = it.selected.id as? ModuleComponentIdentifier ?: return@mapNotNull null
+                    "${id.group}:${id.module}"
+                }
+            mapOf(
+                "artifact" to artifact,
+                "pom" to sdkProject.tasks.named<GenerateMavenPom>(pomTask).get().destination.absolutePath,
+                "metadata" to sdkProject.tasks.named<GenerateModuleMetadata>(metadataTask)
+                    .get().outputFile.get().asFile.absolutePath,
+                "aar" to aar.file.absolutePath,
+                "runtimeProjects" to runtimeProjects.sorted(),
+                "runtimeExternal" to runtimeExternal.sorted(),
+                "directExternal" to directExternal.sorted(),
+                "fileDependencies" to runtime.allDependencies.withType<FileCollectionDependency>()
+                    .flatMap { dependency -> dependency.files.files.map { it.name } }.sorted(),
+            )
+        }
+        inputsFile.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(JsonOutput.prettyPrint(JsonOutput.toJson(mapOf(
+                "group" to apexGroupId,
+                "version" to apexVersion.get(),
+                "projects" to publishableArtifacts.mapKeys { (module, _) -> ":$module" },
+                "publications" to publications,
+            ))) + "\n")
         }
     }
 }
